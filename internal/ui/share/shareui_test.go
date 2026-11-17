@@ -157,7 +157,7 @@ func TestShareFileTemplateRendersListAndGridModes(t *testing.T) {
 		`data-default-theme="dark"`,
 		`data-share-default-theme="dark"`,
 		`localStorage.getItem("replica_share_theme")`,
-		`src="/share/static/share.js?v=20260719-7"`,
+		`src="/share/static/share.js?v=20261118-1"`,
 		`data-result-page="1"`,
 		`data-result-total="1"`,
 		`data-preview-status role="status" aria-live="polite"`,

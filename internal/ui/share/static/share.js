@@ -704,7 +704,11 @@
       let disposed = false;
       let drag;
       let suppressClick = false;
+      let lastPointerTouch = false;
+      const modal = dialog();
       const modified = (event) => event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+      const atFit = () => Math.abs(scale - fit) < 0.000001;
+      modal.classList.add("is-image");
 
       function paint() {
         const limitX = Math.max(0, (image.naturalWidth * scale - stage.clientWidth) / 2);
@@ -751,9 +755,13 @@
           suppressClick = false;
           return;
         }
+        // Touch taps are handled by the touch gestures below.
+        if (lastPointerTouch) return;
         if (!modified(event)) setZoom(Math.abs(scale - fit) < 0.000001 ? 1 : fit, event.clientX, event.clientY);
       });
       stage.addEventListener("pointerdown", (event) => {
+        lastPointerTouch = event.pointerType === "touch";
+        if (lastPointerTouch) return;
         if (!ready || modified(event) || event.button !== 0 || !event.isPrimary) return;
         suppressClick = false;
         if (!stage.classList.contains("can-pan")) return;
@@ -781,6 +789,145 @@
       stage.addEventListener("pointerup", endDrag);
       stage.addEventListener("pointercancel", endDrag);
       stage.addEventListener("lostpointercapture", endDrag);
+
+      // Touch gestures: pinch zoom, pan, double-tap zoom, single tap toggles controls, swipe to navigate or close.
+      const touches = new Map();
+      let pinch;
+      let swipe;
+      let lastTap;
+      let tapTimer;
+      const center = () => {
+        const rect = stage.getBoundingClientRect();
+        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+      };
+      const touchPoints = () => [...touches.values()];
+      function startSingle(point) {
+        swipe = {startX: point.x, startY: point.y, time: Date.now(), x, y, moved: false, zoomed: !atFit()};
+      }
+      function startPinch() {
+        const [a, b] = touchPoints();
+        const c = center();
+        pinch = {
+          distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+          midX: (a.x + b.x) / 2 - c.x,
+          midY: (a.y + b.y) / 2 - c.y,
+          scale, x, y,
+        };
+        swipe = undefined;
+        clearSwipeFeedback();
+      }
+      function swipeFeedback(dx, dy) {
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          stage.style.transform = `translateX(${dx}px)`;
+          stage.style.opacity = "";
+        } else if (dy > 0) {
+          stage.style.transform = `translateY(${dy}px)`;
+          stage.style.opacity = String(Math.max(0.4, 1 - dy / 400));
+        }
+      }
+      function clearSwipeFeedback() {
+        stage.style.transform = "";
+        stage.style.opacity = "";
+      }
+      function handleTap(point) {
+        const now = Date.now();
+        if (lastTap && now - lastTap.time < 300 && Math.hypot(point.x - lastTap.x, point.y - lastTap.y) < 30) {
+          clearTimeout(tapTimer);
+          lastTap = undefined;
+          setZoom(atFit() ? Math.min(4, Math.max(1, fit * 2)) : fit, point.x, point.y);
+          return;
+        }
+        lastTap = {time: now, x: point.x, y: point.y};
+        clearTimeout(tapTimer);
+        tapTimer = setTimeout(() => {
+          lastTap = undefined;
+          if (!disposed) modal.classList.toggle("controls-hidden");
+        }, 300);
+      }
+      const preventGesture = (event) => event.preventDefault();
+      stage.addEventListener("gesturestart", preventGesture, {passive: false});
+      stage.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "touch" || !ready) return;
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        stage.setPointerCapture(event.pointerId);
+        if (touches.size === 1) {
+          startSingle(touches.get(event.pointerId));
+        } else if (touches.size === 2) {
+          startPinch();
+        }
+      });
+      stage.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "touch" || !touches.has(event.pointerId)) return;
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        if (pinch && touches.size >= 2) {
+          const [a, b] = touchPoints();
+          const c = center();
+          const next = Math.max(fit, Math.min(4, pinch.scale * Math.hypot(b.x - a.x, b.y - a.y) / pinch.distance));
+          const midX = (a.x + b.x) / 2 - c.x;
+          const midY = (a.y + b.y) / 2 - c.y;
+          // Keep the image point under the starting midpoint under the current midpoint.
+          x = midX - (pinch.midX - pinch.x) * next / pinch.scale;
+          y = midY - (pinch.midY - pinch.y) * next / pinch.scale;
+          scale = next;
+          paint();
+          return;
+        }
+        if (!swipe || touches.size !== 1) return;
+        const dx = event.clientX - swipe.startX;
+        const dy = event.clientY - swipe.startY;
+        if (!swipe.moved && Math.hypot(dx, dy) < 8) return;
+        swipe.moved = true;
+        if (swipe.zoomed) {
+          x = swipe.x + dx;
+          y = swipe.y + dy;
+          paint();
+        } else if (!swipe.afterPinch) {
+          swipeFeedback(dx, dy);
+        }
+      });
+      function endTouch(event) {
+        if (event.pointerType !== "touch" || !touches.has(event.pointerId)) return;
+        const point = touches.get(event.pointerId);
+        touches.delete(event.pointerId);
+        if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        if (event.type === "pointercancel") {
+          clearSwipeFeedback();
+          swipe = undefined;
+          if (touches.size === 0) pinch = undefined;
+          return;
+        }
+        if (pinch) {
+          if (touches.size === 1) {
+            pinch = undefined;
+            if (scale < fit * 1.02) setZoom(fit);
+            // Continue panning from the remaining finger without a jump.
+            startSingle(touchPoints()[0]);
+            swipe.moved = true;
+            swipe.afterPinch = true;
+          } else if (touches.size === 0) {
+            pinch = undefined;
+          }
+          return;
+        }
+        const gesture = swipe;
+        swipe = undefined;
+        if (!gesture || touches.size !== 0) return;
+        clearSwipeFeedback();
+        const dx = event.clientX - gesture.startX;
+        const dy = event.clientY - gesture.startY;
+        if (!gesture.moved) {
+          if (Date.now() - gesture.time < 300) handleTap(point);
+          return;
+        }
+        if (gesture.zoomed || gesture.afterPinch) return;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          move(dx < 0 ? 1 : -1);
+        } else if (dy > 100 && dy > Math.abs(dx) * 1.5) {
+          close();
+        }
+      }
+      stage.addEventListener("pointerup", endTouch);
+      stage.addEventListener("pointercancel", endTouch);
       image.addEventListener("load", resize);
       const observer = new ResizeObserver(resize);
       observer.observe(stage);
@@ -793,6 +940,10 @@
         placeholder.removeEventListener("error", removePlaceholder);
         removePlaceholder();
         if (drag) endDrag({pointerId: drag.id});
+        clearTimeout(tapTimer);
+        touches.clear();
+        stage.removeEventListener("gesturestart", preventGesture);
+        modal.classList.remove("is-image");
         content.classList.remove("preview-image-content");
         toolbar.remove();
       };
@@ -847,6 +998,7 @@
         clearImageZoom = bindImageZoom(content, media, thumbnailURL);
         media.src = url;
       } else {
+        modal.classList.remove("controls-hidden");
         content.append(media);
       }
       modal.querySelector("[data-preview-filename]").textContent = item.fileName || "File preview";
@@ -889,6 +1041,7 @@
         history.replaceState(history.state, "", previewURL(""));
       }
       modal.hidden = true;
+      modal.classList.remove("controls-hidden");
       clearImageZoom();
       clearImageZoom = () => {};
       modal.querySelector("[data-preview-content]")?.replaceChildren();
