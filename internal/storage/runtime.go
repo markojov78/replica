@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -234,6 +235,110 @@ func (r *Runtime) refreshLocalState(ctx context.Context) error {
 	}
 	log.Printf("storage runtime refreshed local state replicas=%d shares=%d", len(replicas), len(shares))
 	return nil
+}
+
+// refreshReplicaState performs refreshLocalState for one replica: its assignment, its shares and its file list.
+// Configuration is node-wide and reloaded as in a full refresh. A replica unknown both locally and to the
+// coordinator falls back to a full refresh.
+func (r *Runtime) refreshReplicaState(ctx context.Context, replicaID uint) error {
+	replicas, err := r.client.ListOwnReplicas(ctx)
+	if err != nil {
+		return err
+	}
+	var replica *apiclient.Replica
+	for i := range replicas {
+		if replicas[i].ID == replicaID {
+			replica = &replicas[i]
+			break
+		}
+	}
+	if replica == nil {
+		if _, ok := r.findReplica(replicaID); !ok {
+			return r.refreshLocalState(ctx)
+		}
+	}
+
+	allShares, err := r.client.ListOwnShares(ctx)
+	if err != nil {
+		return err
+	}
+	shares := make([]apiclient.Share, 0)
+	for _, share := range allShares {
+		if share.ReplicaID == replicaID {
+			shares = append(shares, share)
+		}
+	}
+
+	var files []apiclient.ReplicaInventoryFile
+	if replica != nil && replicaIsActive(*replica) {
+		files, err = r.client.ListReplicaInventoryFiles(ctx, replicaID)
+		if err != nil {
+			return err
+		}
+	}
+
+	r.mergeReplicaState(replicaID, replica, shares, files)
+	if err := r.refreshLocalConfig(ctx); err != nil {
+		return err
+	}
+	log.Printf("storage runtime refreshed local replica state replica_id=%d assigned=%t shares=%d files=%d", replicaID, replica != nil, len(shares), len(files))
+	return nil
+}
+
+// mergeReplicaState replaces the local state of one replica. A nil replica removes it from local state. Files are
+// kept only for active replicas, matching setLocalState.
+func (r *Runtime) mergeReplicaState(replicaID uint, replica *apiclient.Replica, shares []apiclient.Share, files []apiclient.ReplicaInventoryFile) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+
+	replicas := make([]apiclient.Replica, 0, len(r.replicas)+1)
+	found := false
+	for _, existing := range r.replicas {
+		if existing.ID != replicaID {
+			replicas = append(replicas, existing)
+			continue
+		}
+		if replica != nil && !found {
+			replicas = append(replicas, *replica)
+			found = true
+		}
+	}
+	if replica != nil && !found {
+		replicas = append(replicas, *replica)
+	}
+	r.replicas = replicas
+
+	// Keep existing share order stable; FUSE mount point collision suffixes depend on it.
+	updated := make(map[uint]apiclient.Share, len(shares))
+	for _, share := range shares {
+		updated[share.ID] = share
+	}
+	mergedShares := make([]apiclient.Share, 0, len(r.shares)+len(shares))
+	for _, existing := range r.shares {
+		if share, ok := updated[existing.ID]; ok {
+			mergedShares = append(mergedShares, share)
+			delete(updated, existing.ID)
+			continue
+		}
+		if existing.ReplicaID != replicaID {
+			mergedShares = append(mergedShares, existing)
+		}
+	}
+	for _, share := range shares {
+		if _, ok := updated[share.ID]; ok {
+			mergedShares = append(mergedShares, share)
+		}
+	}
+	r.shares = mergedShares
+
+	if r.replicaFiles == nil {
+		r.replicaFiles = make(map[uint][]apiclient.ReplicaInventoryFile)
+	}
+	if replica != nil && replicaIsActive(*replica) {
+		r.replicaFiles[replicaID] = append([]apiclient.ReplicaInventoryFile(nil), files...)
+	} else {
+		delete(r.replicaFiles, replicaID)
+	}
 }
 
 func (r *Runtime) refreshLocalConfig(ctx context.Context) error {
@@ -644,13 +749,27 @@ func (r *Runtime) stopDeletedReplicaWatchers() {
 	r.watcherMu.Lock()
 	defer r.watcherMu.Unlock()
 	for id, running := range r.watchers {
-		replica, ok := r.findReplica(id)
-		changedSFTP := ok && strings.HasPrefix(replica.URI, "sftp://") && (running.storageProfile != replica.StorageProfile || running.followSymlinks != replica.FollowSymlinks)
-		if (ok && replica.Status == "deleted") || changedSFTP {
+		if r.replicaWatcherInvalid(id, running) {
 			running.cancel()
 			delete(r.watchers, id)
 		}
 	}
+}
+
+// stopInvalidReplicaWatcher applies the stopDeletedReplicaWatchers rules to one replica watcher.
+func (r *Runtime) stopInvalidReplicaWatcher(replicaID uint) {
+	r.watcherMu.Lock()
+	defer r.watcherMu.Unlock()
+	if running, ok := r.watchers[replicaID]; ok && r.replicaWatcherInvalid(replicaID, running) {
+		running.cancel()
+		delete(r.watchers, replicaID)
+	}
+}
+
+func (r *Runtime) replicaWatcherInvalid(replicaID uint, running *runningReplicaWatcher) bool {
+	replica, ok := r.findReplica(replicaID)
+	changedSFTP := ok && strings.HasPrefix(replica.URI, "sftp://") && (running.storageProfile != replica.StorageProfile || running.followSymlinks != replica.FollowSymlinks)
+	return (ok && replica.Status == "deleted") || changedSFTP
 }
 
 func (r *Runtime) consumeReplicaWatcher(ctx context.Context, replica apiclient.Replica, running *runningReplicaWatcher, changeCh <-chan FileChange, errCh <-chan error) {
@@ -969,11 +1088,28 @@ func nextCommand(commands map[uint]apiclient.Command) (uint, apiclient.Command) 
 func (r *Runtime) handleCommand(ctx context.Context, command apiclient.Command) bool {
 	switch command.Type {
 	case "refresh_state":
-		if err := r.refreshLocalState(ctx); err != nil {
+		var payload refreshStateCommandPayload
+		if len(bytes.TrimSpace(command.Payload)) > 0 {
+			if err := json.Unmarshal(command.Payload, &payload); err != nil {
+				err = fmt.Errorf("invalid refresh_state payload: %w", err)
+				r.markCommandFailed(ctx, command.ID, err)
+				return false
+			}
+		}
+		if payload.ReplicaID != 0 {
+			if err := r.refreshReplicaState(ctx, payload.ReplicaID); err != nil {
+				r.markCommandFailed(ctx, command.ID, err)
+				return false
+			}
+		} else if err := r.refreshLocalState(ctx); err != nil {
 			r.markCommandFailed(ctx, command.ID, err)
 			return false
 		}
-		r.stopDeletedReplicaWatchers()
+		if payload.ReplicaID != 0 {
+			r.stopInvalidReplicaWatcher(payload.ReplicaID)
+		} else {
+			r.stopDeletedReplicaWatchers()
+		}
 		if r.fuseManager != nil {
 			r.fuseManager.reconcile(ctx)
 		}
@@ -1009,6 +1145,11 @@ func (r *Runtime) handleCommand(ctx context.Context, command apiclient.Command) 
 		log.Printf("storage runtime command type not implemented id=%d type=%s", command.ID, command.Type)
 		return false
 	}
+}
+
+// refreshStateCommandPayload is the optional refresh_state payload. A zero ReplicaID requests a full refresh.
+type refreshStateCommandPayload struct {
+	ReplicaID uint `json:"replica_id,omitempty"`
 }
 
 type scanReplicaCommandPayload struct {

@@ -549,11 +549,7 @@ func (s *ReplicaService) update(replicaID uint, input UpdateReplicaInput, audit 
 
 	var commands []*model.Command
 	if changed {
-		commands = append(commands, &model.Command{
-			NodeID: replica.NodeID,
-			Type:   model.NodeCommandTypeRefreshState,
-			Status: model.NodeCommandStatusPending,
-		})
+		commands = append(commands, repository.NewReplicaRefreshStateCommand(replica.NodeID, replica.ID))
 	}
 	if followSymlinksChanged {
 		payload, err := json.Marshal(struct {

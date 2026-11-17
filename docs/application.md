@@ -442,13 +442,13 @@ recovery errors suppressed in logs. Recovery refreshes coordinator file state be
 Storage services track active watcher state by replica ID in volatile runtime state. A `scan_replica` command starts
 the replica watcher when one is not already running, allowing newly-created replica assignments to be monitored
 without restarting the storage service. Every replica creation or update creates a durable `refresh_state` command
-for the responsible storage node. After refreshing its assignments, the storage service stops watchers for replicas
-whose current status is `deleted`.
+for the responsible storage node: a full refresh on creation, a refresh scoped to the replica on update or deletion.
+After refreshing its assignments, the storage service stops watchers for replicas whose current status is `deleted`.
 
 The same `refresh_state` command refreshes assigned share state from `/node/shares`. Shares not returned by the
-coordinator are removed from storage-node memory. Share create, update and delete operations create a durable
-`refresh_state` command for the node assigned to the share replica. No local database or durable cache is used for
-sharing state.
+coordinator are removed from storage-node memory. Share create, update and delete operations, anonymous access
+expiry and files added to a subset share by an upload create a durable `refresh_state` command scoped to the share
+replica for the node assigned to it. No local database or durable cache is used for sharing state.
 
 #### Heartbeat
 Storage services periodically report heartbeat information to the coordinator using 
@@ -562,6 +562,10 @@ destinations do not extract metadata, because identical content already has it o
 
 Files whose hash is reused from coordinator state (unchanged size and modification time) are not rehashed, so files
 that existed before metadata extraction can be backfilled using `scan_replica` with `force_rescan: true`.
+A backfill creates no file version and no reconciliation. When a report stores metadata for a file that had none,
+the coordinator creates a `refresh_state` command scoped to each other active replica of the inventory, so their
+storage nodes reload that replica's file list and serve the new metadata. The reporting node already reloads its
+own replica after the report.
 
 The storage service sends the entries with the change report. The coordinator validates them and, when the report
 creates a new file version, replaces the file's metadata with the reported entries. A report with the same content
@@ -672,13 +676,30 @@ Only `pending` commands are delivered to storage nodes.
 ##### `refresh_state`
 Refreshes storage-node runtime state from the coordinator.
 
-Payload: empty
+Payload:
+```json
+{ "replica_id": 4 }
+```
 
-The storage node reloads assigned replicas, assigned shares and other coordinator-owned runtime state. It also stops
-watchers for replicas that are no longer active runtime work, including replicas whose status is `deleted`.
+Payload fields:
+- `replica_id` - optional replica ID; when omitted or `0` (payload `{}`), the command refreshes the whole node
 
-The coordinator creates `refresh_state` commands after changes that affect storage-node assignments or share state,
-including replica creation or update and share create, update or delete operations.
+Without `replica_id`, the storage node reloads assigned replicas, assigned shares and other coordinator-owned runtime
+state. It also stops watchers for replicas that are no longer active runtime work, including replicas whose status is
+`deleted`.
+
+With `replica_id`, the storage node performs the same refresh for that replica only: it reloads the replica
+assignment, replaces the shares of that replica with those returned by `/node/shares`, reloads the replica file list
+(cleared for inactive replicas), reloads node configuration, stops that replica's watcher when it is no longer active
+runtime work and reconciles FUSE mounts. A replica no longer returned by the coordinator is removed from runtime
+state. If the replica is neither in runtime state nor returned by the coordinator, the node performs a full refresh.
+Like the full refresh, it does not start watchers.
+
+The coordinator creates `refresh_state` commands after changes that affect storage-node assignments or share state:
+- full refresh: replica creation, including the default replica of a new inventory
+- refresh scoped to the replica: replica update or deletion; share create, update or delete; anonymous share access
+  expiry; files added to a subset share by an upload; metadata backfill of an unchanged file, for every other active
+  replica of the inventory
 
 ##### `refresh_config`
 Refreshes coordinator-managed runtime configuration on the storage node.

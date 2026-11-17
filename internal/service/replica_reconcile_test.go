@@ -186,6 +186,12 @@ func TestReplicaServiceUpdateClearsUpstreamReplica(t *testing.T) {
 	if command.Status != model.NodeCommandStatusPending {
 		t.Fatalf("command.Status = %q, want %q", command.Status, model.NodeCommandStatusPending)
 	}
+	var payload struct {
+		ReplicaID uint `json:"replica_id"`
+	}
+	if err := json.Unmarshal(command.Payload, &payload); err != nil || payload.ReplicaID != destination.ID {
+		t.Fatalf("refresh_state payload = %s, want replica_id %d (err=%v)", command.Payload, destination.ID, err)
+	}
 }
 
 func TestReplicaServiceUpdateStorageProfile(t *testing.T) {

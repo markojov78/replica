@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -534,6 +535,10 @@ func TestInventoryServiceCreateReplicaPopulatesPendingFilesAndCommand(t *testing
 	}
 	if refreshCommand.Status != model.NodeCommandStatusPending {
 		t.Fatalf("refreshCommand.Status = %q, want %q", refreshCommand.Status, model.NodeCommandStatusPending)
+	}
+	// Replica creation keeps the full node refresh.
+	if strings.Contains(string(refreshCommand.Payload), "replica_id") {
+		t.Fatalf("refreshCommand.Payload = %s, want full refresh", refreshCommand.Payload)
 	}
 
 	var payload ReconcileReplicaCommandPayload

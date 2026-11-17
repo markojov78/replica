@@ -297,7 +297,7 @@ func (s *ShareService) create(input CreateShareInput, audit AuditContext) (*mode
 			return nil, err
 		}
 	}
-	command := newShareRefreshStateCommand(replica.NodeID)
+	command := newShareRefreshStateCommand(replica.NodeID, replica.ID)
 	err = s.logs.Transaction(func(tx *gorm.DB, logs *ShareLogWriter) error {
 		if err := s.repoWithTx(tx).CreateWithPermissions(share, permissions, anonymousPermissions, fileIDs, command); err != nil {
 			return err
@@ -393,7 +393,7 @@ func (s *ShareService) update(id uint, input UpdateShareInput, audit AuditContex
 	}
 	share.Properties = properties
 
-	command := newShareRefreshStateCommand(share.Replica.NodeID)
+	command := newShareRefreshStateCommand(share.Replica.NodeID, share.ReplicaID)
 	err = s.logs.Transaction(func(tx *gorm.DB, logs *ShareLogWriter) error {
 		if err := s.repoWithTx(tx).UpdateWithPermissions(share, permissions, input.UserPermissions != nil, anonymousPermissions, input.AnonymousPermissions != nil, fileIDs, input.FileIDs != nil, command); err != nil {
 			return err
@@ -438,7 +438,7 @@ func (s *ShareService) delete(id uint, audit AuditContext) error {
 		return err
 	}
 	share.Status = model.ShareStatusDeleted
-	command := newShareRefreshStateCommand(share.Replica.NodeID)
+	command := newShareRefreshStateCommand(share.Replica.NodeID, share.ReplicaID)
 	err = s.logs.Transaction(func(tx *gorm.DB, logs *ShareLogWriter) error {
 		if err := s.repoWithTx(tx).UpdateWithCommand(share, command); err != nil {
 			return err
@@ -558,12 +558,8 @@ func uniqueFileIDs(fileIDs []uint) []uint {
 	return ids
 }
 
-func newShareRefreshStateCommand(nodeID string) *model.Command {
-	return &model.Command{
-		NodeID: strings.TrimSpace(nodeID),
-		Type:   model.NodeCommandTypeRefreshState,
-		Status: model.NodeCommandStatusPending,
-	}
+func newShareRefreshStateCommand(nodeID string, replicaID uint) *model.Command {
+	return repository.NewReplicaRefreshStateCommand(nodeID, replicaID)
 }
 
 func (s *ShareService) publishCommand(command *model.Command) {

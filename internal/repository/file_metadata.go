@@ -18,19 +18,22 @@ func replaceFileMetadata(tx *gorm.DB, fileID, version uint, entries []metadata.E
 }
 
 // fillMissingFileMetadata stores entries for a file version without metadata. Entries are content-bound, so an
-// unchanged file reported again with metadata can fill it without a new version.
-func fillMissingFileMetadata(tx *gorm.DB, fileID, version uint, entries []metadata.Entry) error {
+// unchanged file reported again with metadata can fill it without a new version. It reports whether entries were stored.
+func fillMissingFileMetadata(tx *gorm.DB, fileID, version uint, entries []metadata.Entry) (bool, error) {
 	if len(entries) == 0 {
-		return nil
+		return false, nil
 	}
 	var count int64
 	if err := tx.Model(&model.FileMetadata{}).Where("file_id = ?", fileID).Count(&count).Error; err != nil {
-		return err
+		return false, err
 	}
 	if count > 0 {
-		return nil
+		return false, nil
 	}
-	return createFileMetadata(tx, fileID, version, entries)
+	if err := createFileMetadata(tx, fileID, version, entries); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func createFileMetadata(tx *gorm.DB, fileID, version uint, entries []metadata.Entry) error {

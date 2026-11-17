@@ -1282,8 +1282,8 @@ Example request:
 #### PATCH /replicas/{id}
 Updates a replica.
 
-When the update changes replica state, the coordinator creates a durable `refresh_state` command for the responsible
-storage node.
+When the update changes replica state, the coordinator creates a durable `refresh_state` command scoped to the replica
+(payload `{"replica_id": <id>}`) for the responsible storage node.
 
 When `follow_symlinks` changes, the coordinator also creates a durable `scan_replica` command after `refresh_state`.
 The responsible storage node processes `refresh_state` first, then scans the replica using the updated symlink behavior.
@@ -1311,8 +1311,8 @@ violate this restriction is rejected with `400 follow_symlinks requires filesyst
 Soft-deletes a replica by setting its status to `deleted`.
 Deletion is rejected with `409 replica has active shares` while any share linked to the replica has a status other
 than `deleted`.
-Deleting a replica creates a durable `refresh_state` command for the responsible storage node so it can stop runtime
-work, including its replica watcher.
+Deleting a replica creates a durable `refresh_state` command scoped to the replica for the responsible storage node so it
+can stop runtime work, including its replica watcher.
 
 Possible errors:
 - `401` missing authenticated user
@@ -1716,7 +1716,7 @@ directly.
 Storage nodes do not validate passwords locally, store user tokens server-side, mint user tokens, or receive
 `AUTH_JWT_SECRET`.
 
-Storage nodes do not persist share, user or permission state. They hydrate assigned shares from the coordinator `/node/shares` endpoint during startup and whenever a `refresh_state` command is processed. The coordinator database remains the only source of truth.
+Storage nodes do not persist share, user or permission state. They hydrate assigned shares from the coordinator `/node/shares` endpoint during startup and whenever a `refresh_state` command is processed; a `refresh_state` scoped to a replica replaces only the shares of that replica. Share create, update and delete create a `refresh_state` scoped to the share replica. The coordinator database remains the only source of truth.
 
 Storage nodes do not receive `AUTH_JWT_SECRET` and do not validate normal user JWTs locally. For authenticated share access, a previously unseen bearer user access token is validated once through coordinator `POST /node/users/auth/validate`, then cached in volatile memory by token hash until the earlier of:
 - the JWT expiration returned by the coordinator
@@ -2962,6 +2962,9 @@ Example message:
   "updated_at": "2026-05-21T11:59:00Z"
 }
 ```
+
+A `refresh_state` payload of `{}` requests a full node refresh; `{"replica_id": 4}` scopes it to one replica. See
+[refresh_state](application.md#refresh_state).
 
 Possible errors:
 - `401` missing authenticated node

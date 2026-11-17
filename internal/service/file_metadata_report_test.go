@@ -2,6 +2,7 @@ package service
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -119,15 +120,46 @@ func TestReportFileChangesFillsMissingMetadataForUnchangedContent(t *testing.T) 
 	if after.Version != file.Version || len(rows) != 1 || rows[0].Value != "1500" {
 		t.Fatalf("repeated report changed metadata: %+v %+v", after, rows)
 	}
-	var journals, commands int64
+	var journals int64
 	if err := fixture.database.Model(&model.FileJournal{}).Where("file_id = ?", file.ID).Count(&journals).Error; err != nil {
 		t.Fatal(err)
 	}
+	if journals != 0 {
+		t.Fatalf("metadata backfill created journals=%d", journals)
+	}
+	// Only the first report filled metadata. It refreshes the other active replica's node state without replication.
+	var commands []model.Command
+	if err := fixture.database.Order("id").Find(&commands).Error; err != nil {
+		t.Fatal(err)
+	}
+	wantPayload := `{"replica_id":` + strconv.FormatUint(uint64(fixture.downstream.ID), 10) + `}`
+	if len(commands) != 1 || commands[0].Type != model.NodeCommandTypeRefreshState || commands[0].NodeID != fixture.downstream.NodeID || string(commands[0].Payload) != wantPayload {
+		t.Fatalf("metadata backfill commands = %+v, want one refresh_state %s", commands, wantPayload)
+	}
+}
+
+func TestReportFileChangesMetadataFillSkipsInactiveReplicas(t *testing.T) {
+	fixture := newShareFileReportFixture(t)
+	if err := fixture.database.Model(fixture.downstream).Update("status", model.ReplicaStatusDeleted).Error; err != nil {
+		t.Fatal(err)
+	}
+	file, _ := fileMetadataRows(t, fixture, "album/cover.jpg")
+	fileID := file.ID
+	duration := metadata.Entry{Source: metadata.SourceMP4, Key: metadata.KeyDurationMS, ValueType: metadata.ValueTypeInt, Value: "1500"}
+	same := metadataFileChange(string(model.ReplicaFileActionUpdated), &fileID, file.RelativeURI, file.Hash, duration)
+	same.FileSize = file.Size
+	if err := fixture.svc.ReportFileChanges(fixture.replica.ID, "node-a", []ReplicaFileChangeInput{same}); err != nil {
+		t.Fatal(err)
+	}
+	if _, rows := fileMetadataRows(t, fixture, file.RelativeURI); len(rows) != 1 {
+		t.Fatalf("metadata rows = %+v", rows)
+	}
+	var commands int64
 	if err := fixture.database.Model(&model.Command{}).Count(&commands).Error; err != nil {
 		t.Fatal(err)
 	}
-	if journals != 0 || commands != 0 {
-		t.Fatalf("metadata backfill created journals=%d commands=%d", journals, commands)
+	if commands != 0 {
+		t.Fatalf("metadata fill with no other active replica created commands=%d", commands)
 	}
 }
 

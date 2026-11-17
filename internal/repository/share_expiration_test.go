@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -85,6 +86,9 @@ func TestExpireAnonymousAccess(t *testing.T) {
 				for _, command := range commands {
 					if command.ID == 0 || command.NodeID != replica.NodeID || command.Type != model.NodeCommandTypeRefreshState || command.Status != model.NodeCommandStatusPending {
 						t.Fatalf("invalid refresh command: %+v", command)
+					}
+					if want := fmt.Sprintf(`{"replica_id":%d}`, replica.ID); string(command.Payload) != want {
+						t.Fatalf("refresh command payload = %s, want %s", command.Payload, want)
 					}
 				}
 			}

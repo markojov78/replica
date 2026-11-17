@@ -391,7 +391,7 @@ func TestShareRouteMutationsCreateRefreshStateCommands(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
 		t.Fatalf("Unmarshal(created) error = %v", err)
 	}
-	assertShareRefreshCommands(t, database, replica.NodeID, 1)
+	assertShareRefreshCommands(t, database, replica.NodeID, replica.ID, 1)
 
 	req = httptest.NewRequest(http.MethodPatch, "/api/admin/shares/"+strconv.FormatUint(uint64(created.ID), 10), strings.NewReader(`{"name":"Vacation renamed"}`))
 	req.Header.Set("Authorization", "Bearer "+accessToken)
@@ -402,7 +402,7 @@ func TestShareRouteMutationsCreateRefreshStateCommands(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("patch status = %d, want %d; body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
 	}
-	assertShareRefreshCommands(t, database, replica.NodeID, 2)
+	assertShareRefreshCommands(t, database, replica.NodeID, replica.ID, 2)
 
 	req = httptest.NewRequest(http.MethodDelete, "/api/admin/shares/"+strconv.FormatUint(uint64(created.ID), 10), nil)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
@@ -412,7 +412,7 @@ func TestShareRouteMutationsCreateRefreshStateCommands(t *testing.T) {
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, want %d; body=%s", recorder.Code, http.StatusNoContent, recorder.Body.String())
 	}
-	assertShareRefreshCommands(t, database, replica.NodeID, 3)
+	assertShareRefreshCommands(t, database, replica.NodeID, replica.ID, 3)
 }
 
 func TestShareRouteUserPermissionsOmittedAndPatchReplacement(t *testing.T) {
@@ -789,7 +789,7 @@ func newShareRouteHandler(database *gorm.DB) http.Handler {
 	)
 }
 
-func assertShareRefreshCommands(t *testing.T, database *gorm.DB, nodeID string, want int64) {
+func assertShareRefreshCommands(t *testing.T, database *gorm.DB, nodeID string, replicaID uint, want int64) {
 	t.Helper()
 
 	var count int64
@@ -806,8 +806,9 @@ func assertShareRefreshCommands(t *testing.T, database *gorm.DB, nodeID string, 
 	if err := database.Where("node_id = ? AND type = ?", nodeID, model.NodeCommandTypeRefreshState).Order("id desc").First(&latest).Error; err != nil {
 		t.Fatalf("First(latest refresh_state command) error = %v", err)
 	}
-	if string(latest.Payload) != "{}" {
-		t.Fatalf("latest refresh_state payload = %s, want {}", string(latest.Payload))
+	wantPayload := `{"replica_id":` + strconv.FormatUint(uint64(replicaID), 10) + `}`
+	if string(latest.Payload) != wantPayload {
+		t.Fatalf("latest refresh_state payload = %s, want %s", string(latest.Payload), wantPayload)
 	}
 }
 

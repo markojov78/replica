@@ -650,6 +650,7 @@ func (r *ReplicaRepository) ReportFileChanges(replicaID uint, updates []ReplicaF
 
 		affectedReplicaIDs := make(map[uint]struct{})
 		shareFilesAdded := false
+		metadataFilled := false
 		addShareFile := func(update ReplicaFileUpdate) error {
 			if update.ShareID == nil {
 				return nil
@@ -677,10 +678,11 @@ func (r *ReplicaRepository) ReportFileChanges(replicaID uint, updates []ReplicaF
 				continue
 			}
 
-			handled, err := r.handleNoContentReportedFile(tx, replica, update)
+			handled, filled, err := r.handleNoContentReportedFile(tx, replica, update)
 			if err != nil {
 				return err
 			}
+			metadataFilled = metadataFilled || filled
 			if handled {
 				if err := addShareFile(update); err != nil {
 					return err
@@ -801,15 +803,30 @@ func (r *ReplicaRepository) ReportFileChanges(replicaID uint, updates []ReplicaF
 		}
 
 		if shareFilesAdded {
-			command := model.Command{
-				NodeID: replica.NodeID,
-				Type:   model.NodeCommandTypeRefreshState,
-				Status: model.NodeCommandStatusPending,
-			}
-			if err := createShareRefreshCommand(tx, &command); err != nil {
+			command := NewReplicaRefreshStateCommand(replica.NodeID, replica.ID)
+			if err := createShareRefreshCommand(tx, command); err != nil {
 				return err
 			}
-			commands = append(commands, command)
+			commands = append(commands, *command)
+		}
+
+		if metadataFilled {
+			// Metadata backfill bumps no version and creates no reconciliation, so nodes holding other replicas
+			// reload the file list of their replica to see the new metadata.
+			var others []model.Replica
+			if err := tx.
+				Where("inventory_id = ? AND id <> ? AND status = ?", replica.InventoryID, replica.ID, model.ReplicaStatusActive).
+				Order("id").
+				Find(&others).Error; err != nil {
+				return err
+			}
+			for _, other := range others {
+				command := NewReplicaRefreshStateCommand(other.NodeID, other.ID)
+				if err := createShareRefreshCommand(tx, command); err != nil {
+					return err
+				}
+				commands = append(commands, *command)
+			}
 		}
 
 		if len(payloadBuilders) > 0 && len(affectedReplicaIDs) > 0 {
@@ -1052,9 +1069,10 @@ func (r *ReplicaRepository) handleDeletedReportedFile(tx *gorm.DB, replica model
 	return affectedReplicaIDs, nil
 }
 
-func (r *ReplicaRepository) handleNoContentReportedFile(tx *gorm.DB, replica model.Replica, update ReplicaFileUpdate) (bool, error) {
+func (r *ReplicaRepository) handleNoContentReportedFile(tx *gorm.DB, replica model.Replica, update ReplicaFileUpdate) (bool, bool, error) {
 	var file model.InventoryFile
 	var err error
+	filled := false
 	if update.FileID != nil {
 		err = tx.First(&file, *update.FileID).Error
 	} else {
@@ -1063,39 +1081,40 @@ func (r *ReplicaRepository) handleNoContentReportedFile(tx *gorm.DB, replica mod
 			First(&file).Error
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if file.InventoryID != replica.InventoryID || file.RelativeURI != update.RelativeURI {
-		return false, nil
+		return false, false, nil
 	}
 	if file.Status != model.InventoryFileStatusActive || !sameReportedFileContent(file, update) {
-		return false, nil
+		return false, false, nil
 	}
 
 	authoritative, err := r.replicaFileIsAuthoritative(tx, replica.ID, file.ID, file.Version)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if authoritative && replica.UpstreamReplicaID == nil {
-		if err := fillMissingFileMetadata(tx, file.ID, file.Version, update.Metadata); err != nil {
-			return false, err
+		filled, err = fillMissingFileMetadata(tx, file.ID, file.Version, update.Metadata)
+		if err != nil {
+			return false, false, err
 		}
 	}
 
 	var replicaFile model.ReplicaFile
 	err = tx.Where("file_id = ? AND replica_id = ?", file.ID, replica.ID).First(&replicaFile).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true, r.upsertSynchronizedReplicaFile(tx, replica.ID, file.ID, file.Version)
+		return true, filled, r.upsertSynchronizedReplicaFile(tx, replica.ID, file.ID, file.Version)
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	replicaFile.Version = file.Version
 	replicaFile.Status = model.ReplicaFileStatusSynchronized
-	return true, tx.Save(&replicaFile).Error
+	return true, filled, tx.Save(&replicaFile).Error
 }
 
 func (r *ReplicaRepository) upsertSynchronizedReplicaFile(tx *gorm.DB, replicaID, fileID, version uint) error {

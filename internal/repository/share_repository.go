@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -52,11 +53,7 @@ func (r *ShareRepository) ExpireAnonymousAccess(now time.Time) ([]model.Command,
 			if err := replaceShareAnonymousPermissions(tx, share.ID, nil); err != nil {
 				return err
 			}
-			command := &model.Command{
-				NodeID: share.Replica.NodeID,
-				Type:   model.NodeCommandTypeRefreshState,
-				Status: model.NodeCommandStatusPending,
-			}
+			command := NewReplicaRefreshStateCommand(share.Replica.NodeID, share.ReplicaID)
 			if err := createShareRefreshCommand(tx, command); err != nil {
 				return err
 			}
@@ -261,6 +258,19 @@ func (r *ShareRepository) UpdateWithCommand(share *model.Share, command *model.C
 		}
 		return createShareRefreshCommand(tx, command)
 	})
+}
+
+// NewReplicaRefreshStateCommand builds a pending refresh_state command scoped to one replica of the node.
+func NewReplicaRefreshStateCommand(nodeID string, replicaID uint) *model.Command {
+	payload, _ := json.Marshal(struct {
+		ReplicaID uint `json:"replica_id"`
+	}{ReplicaID: replicaID})
+	return &model.Command{
+		NodeID:  strings.TrimSpace(nodeID),
+		Type:    model.NodeCommandTypeRefreshState,
+		Status:  model.NodeCommandStatusPending,
+		Payload: payload,
+	}
 }
 
 func createShareRefreshCommand(tx *gorm.DB, command *model.Command) error {
