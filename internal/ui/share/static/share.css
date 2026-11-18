@@ -30,3 +30,4 @@
 
 .preview-image-stage img.preview-image-placeholder{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;transform:translate(-50%,-50%);pointer-events:none}
 .preview-viewer.is-image{touch-action:none}.preview-viewer .preview-close,.preview-viewer .preview-nav,.preview-viewer .preview-caption,.preview-viewer .preview-zoom-controls{transition:opacity .2s}.preview-viewer.controls-hidden .preview-close,.preview-viewer.controls-hidden .preview-nav,.preview-viewer.controls-hidden .preview-caption,.preview-viewer.controls-hidden .preview-zoom-controls{opacity:0;pointer-events:none}
+.preview-zoom-controls svg{display:block;width:22px;height:22px;margin:auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.preview-viewer:fullscreen{background:#030811}.preview-viewer:-webkit-full-screen{background:#030811}

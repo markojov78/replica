@@ -656,6 +656,33 @@
       modal.querySelector("[data-preview-next]").disabled = loading || !nextAvailable;
     }
 
+    // Element fullscreen; unavailable on iPhone, where the fullscreen button is not shown.
+    function fullscreenSupported() {
+      return Boolean(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+    }
+
+    function fullscreenElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+
+    function requestFullscreen(element) {
+      try {
+        const request = element.requestFullscreen ? element.requestFullscreen() : element.webkitRequestFullscreen?.();
+        request?.catch?.(() => {});
+      } catch {
+        // Fullscreen can be refused by the browser; the viewer keeps working without it.
+      }
+    }
+
+    function exitFullscreen() {
+      try {
+        const exit = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen?.();
+        exit?.catch?.(() => {});
+      } catch {
+        // Ignore: the document may already have left fullscreen.
+      }
+    }
+
     function bindImageZoom(content, image, thumbnailURL) {
       const stage = document.createElement("div");
       stage.className = "preview-image-stage";
@@ -679,6 +706,32 @@
         buttons.set(action, button);
         toolbar.append(button);
       }
+      const fullscreenButton = fullscreenSupported() ? document.createElement("button") : undefined;
+      if (fullscreenButton) {
+        fullscreenButton.type = "button";
+        fullscreenButton.className = "preview-close";
+        fullscreenButton.addEventListener("click", () => {
+          if (fullscreenElement() === dialog()) {
+            exitFullscreen();
+          } else {
+            requestFullscreen(dialog());
+          }
+        });
+        toolbar.prepend(fullscreenButton);
+      }
+      function updateFullscreenButton() {
+        if (!fullscreenButton) return;
+        const active = fullscreenElement() === dialog();
+        fullscreenButton.setAttribute("aria-label", active ? "Exit full screen" : "Enter full screen");
+        fullscreenButton.title = active ? "Exit full screen" : "Full screen";
+        // Corner marks pointing outward to enter, inward to exit.
+        fullscreenButton.innerHTML = active
+          ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>'
+          : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+      }
+      updateFullscreenButton();
+      document.addEventListener("fullscreenchange", updateFullscreenButton);
+      document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
       // Keep a thumbnail behind the visible image while progressive scans arrive.
       const placeholder = document.createElement("img");
       placeholder.className = "preview-image-placeholder";
@@ -942,6 +995,8 @@
         if (drag) endDrag({pointerId: drag.id});
         clearTimeout(tapTimer);
         touches.clear();
+        document.removeEventListener("fullscreenchange", updateFullscreenButton);
+        document.removeEventListener("webkitfullscreenchange", updateFullscreenButton);
         stage.removeEventListener("gesturestart", preventGesture);
         modal.classList.remove("is-image");
         content.classList.remove("preview-image-content");
@@ -1039,6 +1094,9 @@
       }
       if (new URL(window.location.href).searchParams.has("preview")) {
         history.replaceState(history.state, "", previewURL(""));
+      }
+      if (fullscreenElement() === modal) {
+        exitFullscreen();
       }
       modal.hidden = true;
       modal.classList.remove("controls-hidden");
@@ -1152,6 +1210,10 @@
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        // In fullscreen, Escape only leaves fullscreen (handled by the browser).
+        if (fullscreenElement() === modal) {
+          return;
+        }
         close();
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
