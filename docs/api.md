@@ -1446,6 +1446,8 @@ Example response:
         "page_size": 100,
         "thumbnail_size": 256,
         "theme": "dark",
+        "sort": "taken",
+        "order": "desc",
         "fuse_enabled": true
       },
       "file_count": 2,
@@ -1486,6 +1488,8 @@ Example response:
     "page_size": 100,
     "thumbnail_size": 256,
     "theme": null,
+    "sort": null,
+    "order": null,
     "fuse_enabled": null
   },
   "file_count": 2,
@@ -1518,6 +1522,9 @@ Request body:
   - `page_size` optional integer greater than `0`
   - `thumbnail_size` optional integer configured in `sharing.thumbnail_sizes`
   - `theme` optional, `light` or `dark`
+  - `sort` optional default file sort of the share interface: `id`, `name`, `size`, `created`, `modified`, `taken`
+    or `duration`
+  - `order` optional default file order of the share interface: `asc` or `desc`
   - `fuse_enabled` optional boolean; when `true`, the storage node exposes the share as a read-only FUSE mount
 
 Example request:
@@ -1532,6 +1539,8 @@ Example request:
     "page_size": 100,
     "thumbnail_size": 256,
     "theme": "dark",
+    "sort": "taken",
+    "order": "desc",
     "fuse_enabled": true
   },
   "file_ids": [10, 11],
@@ -1572,6 +1581,8 @@ Example response:
     "page_size": 100,
     "thumbnail_size": 256,
     "theme": "dark",
+    "sort": "taken",
+    "order": "desc",
     "fuse_enabled": true
   },
   "file_count": 2,
@@ -1655,6 +1666,8 @@ Example response:
     "page_size": 100,
     "thumbnail_size": 256,
     "theme": "light",
+    "sort": "taken",
+    "order": "desc",
     "fuse_enabled": true
   },
   "file_count": 2,
@@ -1805,7 +1818,7 @@ Availability rules:
 
 The response shape intentionally matches coordinator `GET /api/admin/shares`. Storage nodes still only return shares currently available from their local runtime state, so filters such as `status=deleted` return an empty page.
 
-The `properties` object contains the same `view`, `page_size`, `thumbnail_size`, `theme`, and `fuse_enabled` fields as the Coordinator Admin API. Unset fields are returned as `null`.
+The `properties` object contains the same `view`, `page_size`, `thumbnail_size`, `theme`, `sort`, `order`, and `fuse_enabled` fields as the Coordinator Admin API. Unset fields are returned as `null`. `sort` and `order` are defaults of the share interface only; file listings of this API without `sort` or `order` keep sorting by `name`, ascending.
 
 `file_count` has the same meaning as in the Coordinator Admin API: `0` for a whole-replica share, otherwise the
 number of selected share files. File listings, content, previews, thumbnails, updates and deletes of a subset share
@@ -1828,6 +1841,8 @@ Example response:
         "page_size": 100,
         "thumbnail_size": 256,
         "theme": "dark",
+        "sort": "taken",
+        "order": "desc",
         "fuse_enabled": true
       },
       "file_count": 2,
@@ -3153,6 +3168,8 @@ Example response:
       "page_size": 100,
       "thumbnail_size": 256,
       "theme": "dark",
+      "sort": "taken",
+      "order": "desc",
       "fuse_enabled": true
     },
     "file_count": 2,

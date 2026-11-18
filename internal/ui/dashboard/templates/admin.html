@@ -446,6 +446,25 @@
             <option value="dark" {{if selectedString .Share.Properties.Theme "dark"}}selected{{end}}>Dark</option>
           </select>
         </label>
+        <label>Sort by
+          <select name="property_sort">
+            <option value="" {{if not .Share.Properties.Sort}}selected{{end}}>Unset</option>
+            <option value="name" {{if selectedString .Share.Properties.Sort "name"}}selected{{end}}>Name</option>
+            <option value="id" {{if selectedString .Share.Properties.Sort "id"}}selected{{end}}>ID</option>
+            <option value="size" {{if selectedString .Share.Properties.Sort "size"}}selected{{end}}>Size</option>
+            <option value="created" {{if selectedString .Share.Properties.Sort "created"}}selected{{end}}>Created</option>
+            <option value="modified" {{if selectedString .Share.Properties.Sort "modified"}}selected{{end}}>Modified</option>
+            <option value="taken" {{if selectedString .Share.Properties.Sort "taken"}}selected{{end}}>Date taken</option>
+            <option value="duration" {{if selectedString .Share.Properties.Sort "duration"}}selected{{end}}>Duration</option>
+          </select>
+        </label>
+        <label>Order
+          <select name="property_order">
+            <option value="" {{if not .Share.Properties.Order}}selected{{end}}>Unset</option>
+            <option value="asc" {{if selectedString .Share.Properties.Order "asc"}}selected{{end}}>Ascending</option>
+            <option value="desc" {{if selectedString .Share.Properties.Order "desc"}}selected{{end}}>Descending</option>
+          </select>
+        </label>
       </div>
     </div>
     <div class="full permission-panel">

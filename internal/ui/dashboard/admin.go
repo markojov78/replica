@@ -110,6 +110,8 @@ type shareProperties struct {
 	PageSize      *int    `json:"page_size"`
 	ThumbnailSize *int    `json:"thumbnail_size"`
 	Theme         *string `json:"theme"`
+	Sort          *string `json:"sort"`
+	Order         *string `json:"order"`
 	FuseEnabled   *bool   `json:"fuse_enabled"`
 }
 
@@ -1704,6 +1706,22 @@ func sharePropertiesFromForm(values url.Values) (shareProperties, error) {
 			return properties, errors.New("Theme must be light, dark, or unset.")
 		}
 		properties.Theme = &theme
+	}
+	sortBy := strings.TrimSpace(values.Get("property_sort"))
+	if sortBy != "" {
+		switch sortBy {
+		case "id", "name", "size", "created", "modified", "taken", "duration":
+		default:
+			return properties, errors.New("Sort by must be a supported sort or unset.")
+		}
+		properties.Sort = &sortBy
+	}
+	order := strings.TrimSpace(values.Get("property_order"))
+	if order != "" {
+		if order != "asc" && order != "desc" {
+			return properties, errors.New("Order must be ascending, descending, or unset.")
+		}
+		properties.Order = &order
 	}
 	if values.Get("property_fuse_enabled") == "on" {
 		fuseEnabled := true

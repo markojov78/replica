@@ -194,6 +194,8 @@ type ShareProperties struct {
 	PageSize      *int    `json:"page_size"`
 	ThumbnailSize *int    `json:"thumbnail_size"`
 	Theme         *string `json:"theme"`
+	Sort          *string `json:"sort"`
+	Order         *string `json:"order"`
 	FuseEnabled   *bool   `json:"fuse_enabled"`
 }
 

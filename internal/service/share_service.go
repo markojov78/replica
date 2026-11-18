@@ -640,6 +640,18 @@ func mergeShareProperties(current model.ShareProperties, values map[string]json.
 				return current, ErrInvalidShareProperties
 			}
 			properties.Theme = value
+		case "sort":
+			value, err := nullableJSONString(raw)
+			if err != nil || (value != nil && !validShareSort(*value)) {
+				return current, ErrInvalidShareProperties
+			}
+			properties.Sort = value
+		case "order":
+			value, err := nullableJSONString(raw)
+			if err != nil || (value != nil && *value != "asc" && *value != "desc") {
+				return current, ErrInvalidShareProperties
+			}
+			properties.Order = value
 		case "fuse_enabled":
 			value, err := nullableJSONBool(raw)
 			if err != nil {
@@ -651,6 +663,16 @@ func mergeShareProperties(current model.ShareProperties, values map[string]json.
 		}
 	}
 	return properties, nil
+}
+
+// validShareSort reports whether value is a share file sort supported by the storage-node share listing.
+func validShareSort(value string) bool {
+	switch value {
+	case "id", "name", "size", "created", "modified", "taken", "duration":
+		return true
+	default:
+		return false
+	}
 }
 
 func nullableJSONString(raw json.RawMessage) (*string, error) {

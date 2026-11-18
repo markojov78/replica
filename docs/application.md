@@ -231,8 +231,10 @@ name - if not specified, will use inventory name
 status - active, deleted  
 link_hash - optional link hash  
 share_expiration - optional share expiration  
-properties - JSON object containing optional share UI defaults (`view`, `page_size`, `thumbnail_size`, `theme`) and the
-optional `fuse_enabled` flag for exposing the share as a read-only FUSE mount
+properties - JSON object containing optional share UI defaults (`view`, `page_size`, `thumbnail_size`, `theme`, `sort`,
+`order`) and the optional `fuse_enabled` flag for exposing the share as a read-only FUSE mount. A visitor's view,
+page size and thumbnail size choices are remembered in the browser and override the share defaults; `sort` and `order`
+are not remembered per visitor, so the share default applies whenever the share page URL has no sort or order
 
 #### share_files
 share_id - share whose exposed files are limited to the listed files; a share without share files exposes the whole replica  

@@ -459,6 +459,20 @@
       }
     }
 
+    // Sort and order are share defaults only; the visitor's choice is kept in the URL, not in localStorage.
+    const allowedSorts = new Set(["id", "name", "size", "created", "modified", "taken", "duration"]);
+    const defaultSort = viewRoot.dataset.defaultSort || "";
+    const defaultOrder = viewRoot.dataset.defaultOrder || "";
+    // Without parameters the page is already sorted by name, ascending.
+    if (!params.has("sort") && allowedSorts.has(defaultSort) && defaultSort !== "name") {
+      params.set("sort", defaultSort);
+      changed = true;
+    }
+    if (!params.has("order") && defaultOrder === "desc") {
+      params.set("order", defaultOrder);
+      changed = true;
+    }
+
     if (!changed) {
       return false;
     }

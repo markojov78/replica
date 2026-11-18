@@ -113,6 +113,8 @@ func TestShareFileTemplateRendersListAndGridModes(t *testing.T) {
 	defaultPageSize := 25
 	defaultThumbnailSize := 256
 	defaultTheme := "dark"
+	defaultSort := "taken"
+	defaultOrder := "desc"
 	grid := renderShareTemplate(t, pageData{
 		Title:  "Photos",
 		Public: true,
@@ -124,6 +126,8 @@ func TestShareFileTemplateRendersListAndGridModes(t *testing.T) {
 				PageSize:      &defaultPageSize,
 				ThumbnailSize: &defaultThumbnailSize,
 				Theme:         &defaultTheme,
+				Sort:          &defaultSort,
+				Order:         &defaultOrder,
 			},
 		},
 		Files:          []fileView{file},
@@ -155,9 +159,11 @@ func TestShareFileTemplateRendersListAndGridModes(t *testing.T) {
 		`data-default-page-size="25"`,
 		`data-default-thumbnail-size="256"`,
 		`data-default-theme="dark"`,
+		`data-default-sort="taken"`,
+		`data-default-order="desc"`,
 		`data-share-default-theme="dark"`,
 		`localStorage.getItem("replica_share_theme")`,
-		`src="/share/static/share.js?v=20261118-2"`,
+		`src="/share/static/share.js?v=20261119-1"`,
 		`data-result-page="1"`,
 		`data-result-total="1"`,
 		`data-preview-status role="status" aria-live="polite"`,

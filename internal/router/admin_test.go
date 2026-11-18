@@ -588,6 +588,8 @@ func TestAdminUIRequiresLoginAndManagesInventory(t *testing.T) {
 		!strings.Contains(response.Body.String(), `name="property_page_size"`) ||
 		!strings.Contains(response.Body.String(), `name="property_thumbnail_size"`) ||
 		!strings.Contains(response.Body.String(), `name="property_theme"`) ||
+		!strings.Contains(response.Body.String(), `name="property_sort"`) ||
+		!strings.Contains(response.Body.String(), `name="property_order"`) ||
 		!strings.Contains(response.Body.String(), `placeholder="Unset"`) ||
 		!strings.Contains(response.Body.String(), `<option value="256"`) ||
 		strings.Contains(response.Body.String(), `>null<`) ||
@@ -613,6 +615,8 @@ func TestAdminUIRequiresLoginAndManagesInventory(t *testing.T) {
 		"property_page_size":      {"100"},
 		"property_thumbnail_size": {"256"},
 		"property_theme":          {"dark"},
+		"property_sort":           {"taken"},
+		"property_order":          {"desc"},
 		"file_scope":              {"selected"},
 		"file_ids":                {"1,2"},
 	}, accessToken)
@@ -643,7 +647,9 @@ func TestAdminUIRequiresLoginAndManagesInventory(t *testing.T) {
 	if createdShare.Properties.View == nil || *createdShare.Properties.View != "grid" ||
 		createdShare.Properties.PageSize == nil || *createdShare.Properties.PageSize != 100 ||
 		createdShare.Properties.ThumbnailSize == nil || *createdShare.Properties.ThumbnailSize != 256 ||
-		createdShare.Properties.Theme == nil || *createdShare.Properties.Theme != "dark" {
+		createdShare.Properties.Theme == nil || *createdShare.Properties.Theme != "dark" ||
+		createdShare.Properties.Sort == nil || *createdShare.Properties.Sort != "taken" ||
+		createdShare.Properties.Order == nil || *createdShare.Properties.Order != "desc" {
 		t.Fatalf("createdShare.Properties = %+v, want configured appearance", createdShare.Properties)
 	}
 	response = adminRequest(t, handler, http.MethodGet, "/dashboard/inventories/1", nil, accessToken)
@@ -739,6 +745,8 @@ func TestAdminUIRequiresLoginAndManagesInventory(t *testing.T) {
 		"property_page_size":      {""},
 		"property_thumbnail_size": {"512"},
 		"property_theme":          {""},
+		"property_sort":           {"name"},
+		"property_order":          {""},
 	}, accessToken)
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/dashboard/shares" {
 		t.Fatalf("update share response = %d location=%q body=%q", response.Code, response.Header().Get("Location"), response.Body.String())
@@ -756,7 +764,9 @@ func TestAdminUIRequiresLoginAndManagesInventory(t *testing.T) {
 	if updatedShare.Properties.View == nil || *updatedShare.Properties.View != "list" ||
 		updatedShare.Properties.PageSize != nil ||
 		updatedShare.Properties.ThumbnailSize == nil || *updatedShare.Properties.ThumbnailSize != 512 ||
-		updatedShare.Properties.Theme != nil {
+		updatedShare.Properties.Theme != nil ||
+		updatedShare.Properties.Sort == nil || *updatedShare.Properties.Sort != "name" ||
+		updatedShare.Properties.Order != nil {
 		t.Fatalf("updatedShare.Properties = %+v, want edited appearance with unset page size and theme", updatedShare.Properties)
 	}
 
