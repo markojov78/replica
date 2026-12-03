@@ -288,7 +288,7 @@
       }
       showPage(window.location.href, undefined, false);
     });
-    loadAuthenticatedThumbnails();
+    observeThumbnails();
   }
 
   function bindPublicPage() {
@@ -297,7 +297,7 @@
     }
     bindActionsMenus();
     bindFolderTreePanel();
-    loadPublicThumbnails();
+    observeThumbnails();
   }
 
   function bindActionsMenus() {
@@ -359,26 +359,54 @@
     URL.revokeObjectURL(url);
   }
 
-  async function loadAuthenticatedThumbnails() {
-    for (const target of document.querySelectorAll("[data-auth-src]")) {
-      const response = await request(target.dataset.authSrc);
-      if (!response?.ok) {
-        continue;
-      }
-      const blobURL = URL.createObjectURL(await response.blob());
+  async function loadThumbnail(target) {
+    if (target.hasAttribute("data-public-src")) {
+      target.src = target.dataset.publicSrc;
+      target.removeAttribute("data-public-src");
+      return;
+    }
+    const path = target.dataset.authSrc;
+    target.removeAttribute("data-auth-src");
+    try {
+      const response = await request(path);
+      if (!response?.ok) return;
+      const blob = await response.blob();
+      if (!target.isConnected) return;
       const image = document.createElement("img");
       image.className = target.classList.contains("grid-auth-thumb") ? "grid-thumb" : "thumb";
       image.alt = "";
-      image.src = blobURL;
+      image.src = URL.createObjectURL(blob);
       target.replaceWith(image);
+    } catch {
+      // Keep the existing file-type placeholder if the network request fails.
     }
   }
 
-  function loadPublicThumbnails() {
-    for (const image of document.querySelectorAll("img[data-public-src]")) {
-      image.src = image.dataset.publicSrc;
-      image.removeAttribute("data-public-src");
+  let thumbnailObserver;
+  function observeThumbnails() {
+    thumbnailObserver?.disconnect();
+    const selector = "img[data-public-src], [data-auth-src]";
+    const targets = document.querySelectorAll(selector);
+    if (!targets.length) return;
+    if (!window.IntersectionObserver) {
+      // Preserve sequential fetching in browsers without viewport observation.
+      (async () => {
+        for (const target of targets) {
+          if (target.isConnected && target.matches(selector)) await loadThumbnail(target);
+        }
+      })();
+      return;
     }
+    thumbnailObserver = new IntersectionObserver((entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        const target = entry.target.querySelector(selector);
+        if (target?.isConnected) loadThumbnail(target);
+      }
+    }, {rootMargin: "256px 0px"});
+    // The link has its final position even while its image has no intrinsic size.
+    for (const target of targets) thumbnailObserver.observe(target.closest("a"));
   }
 
   function applyFileViewPreferences() {
@@ -1292,7 +1320,7 @@
   });
 
   document.addEventListener("htmx:afterSwap", () => {
-    loadPublicThumbnails();
+    observeThumbnails();
   });
 
   bindTheme();

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -202,6 +203,7 @@ func (r *Runtime) ServeAuthenticatedShares(w http.ResponseWriter, req *http.Requ
 		}
 		share, replica, _, err := r.GetUserShare(userID, shareID)
 		if err != nil {
+			logThumbnailFailure(req.Context(), fileID, "share_lookup", err)
 			writeStorageShareError(w, storageShareStatus(err), err.Error())
 			return
 		}
@@ -309,6 +311,7 @@ func (r *Runtime) ServePublicShares(w http.ResponseWriter, req *http.Request) {
 		}
 		share, replica, _, err := r.GetPublicShare(linkHash)
 		if err != nil {
+			logThumbnailFailure(req.Context(), fileID, "share_lookup", err)
 			writeStorageShareError(w, storageShareStatus(err), err.Error())
 			return
 		}
@@ -800,9 +803,13 @@ func validateShareRangeHeader(header string) error {
 }
 
 func (r *Runtime) serveShareFileThumbnail(w http.ResponseWriter, req *http.Request, share apiclient.Share, replica apiclient.Replica, fileID uint) {
+	fail := func(status int, category string, err error) {
+		logThumbnailFailure(req.Context(), fileID, category, err)
+		writeStorageShareError(w, status, err.Error())
+	}
 	thumbnail, cfg := r.thumbnailSnapshot()
 	if thumbnail == nil {
-		writeStorageShareError(w, http.StatusInternalServerError, "thumbnail service unavailable")
+		fail(http.StatusInternalServerError, "service_unavailable", errors.New("thumbnail service unavailable"))
 		return
 	}
 
@@ -811,19 +818,19 @@ func (r *Runtime) serveShareFileThumbnail(w http.ResponseWriter, req *http.Reque
 		err = errShareFileNotFound
 	}
 	if err != nil {
-		writeStorageShareError(w, storageShareStatus(err), err.Error())
+		fail(storageShareStatus(err), "file_lookup", err)
 		return
 	}
 
 	size, err := service.ParseThumbnailSize(req.URL.Query().Get("size"), cfg.Sharing.ThumbnailDefaultSize, cfg.Sharing.ThumbnailSizes)
 	if err != nil {
-		writeStorageShareError(w, http.StatusBadRequest, err.Error())
+		fail(http.StatusBadRequest, "invalid_size", err)
 		return
 	}
 
 	source, err := r.thumbnailSource(req.Context(), replica, file)
 	if err != nil {
-		writeStorageShareError(w, storageShareStatus(err), err.Error())
+		fail(storageShareStatus(err), "source_read", err)
 		return
 	}
 
@@ -835,7 +842,7 @@ func (r *Runtime) serveShareFileThumbnail(w http.ResponseWriter, req *http.Reque
 		Source:      source,
 	})
 	if err != nil {
-		writeStorageShareError(w, thumbnailStatus(err), err.Error())
+		fail(thumbnailStatus(err), "generation", err)
 		return
 	}
 
@@ -843,14 +850,14 @@ func (r *Runtime) serveShareFileThumbnail(w http.ResponseWriter, req *http.Reque
 
 	thumbnailFile, err := os.Open(result.Path)
 	if err != nil {
-		writeStorageShareError(w, http.StatusInternalServerError, errShareLocalStorageFailed.Error())
+		fail(http.StatusInternalServerError, "cache_io", errShareLocalStorageFailed)
 		return
 	}
 	defer thumbnailFile.Close()
 
 	info, err := thumbnailFile.Stat()
 	if err != nil || info.IsDir() {
-		writeStorageShareError(w, http.StatusInternalServerError, errShareLocalStorageFailed.Error())
+		fail(http.StatusInternalServerError, "cache_io", errShareLocalStorageFailed)
 		return
 	}
 
@@ -859,7 +866,28 @@ func (r *Runtime) serveShareFileThumbnail(w http.ResponseWriter, req *http.Reque
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("ETag", fmt.Sprintf(`"file-%d-v%d-s%d"`, file.FileID, file.InventoryVersion, size))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, thumbnailFile)
+	if _, err := io.Copy(w, thumbnailFile); err != nil {
+		logThumbnailFailure(req.Context(), fileID, "response_copy", err)
+	}
+}
+
+func logThumbnailFailure(ctx context.Context, fileID uint, category string, err error) {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+		category = "request_canceled"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		category = "deadline_exceeded"
+	case errors.Is(err, service.ErrThumbnailMemoryPressure):
+		category = "memory_pressure"
+	case errors.Is(err, service.ErrThumbnailSourceRead), errors.Is(err, service.ErrThumbnailSourceMissing):
+		category = "source_read"
+	case errors.Is(err, service.ErrThumbnailImageGeneration):
+		category = "image_decode"
+	case errors.Is(err, service.ErrThumbnailStorage):
+		category = "cache_io"
+	}
+	// Remote error strings may contain credentials or URLs.
+	log.Printf("thumbnail failed file_id=%d category=%s", fileID, category)
 }
 
 func (r *Runtime) thumbnailSource(ctx context.Context, replica apiclient.Replica, file apiclient.ReplicaInventoryFile) (service.ThumbnailSource, error) {
@@ -1000,6 +1028,8 @@ func storageShareStatus(err error) int {
 
 func thumbnailStatus(err error) int {
 	switch {
+	case errors.Is(err, service.ErrThumbnailMemoryPressure):
+		return http.StatusServiceUnavailable
 	case errors.Is(err, service.ErrInvalidThumbnailSize):
 		return http.StatusBadRequest
 	case errors.Is(err, service.ErrThumbnailSourceMissing):

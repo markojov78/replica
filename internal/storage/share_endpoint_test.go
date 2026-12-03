@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -1443,5 +1444,36 @@ func TestThumbnailHandlerReleasesProtectionAfterStreaming(t *testing.T) {
 				t.Fatalf("handler did not release cache reference: %v", err)
 			}
 		})
+	}
+}
+
+func TestThumbnailFailureLogCategories(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	for _, tc := range []struct {
+		cause  error
+		cancel bool
+		want   string
+	}{
+		{service.ErrThumbnailImageGeneration, false, "image_decode"},
+		{service.ErrThumbnailSourceRead, false, "source_read"},
+		{service.ErrThumbnailMemoryPressure, false, "memory_pressure"},
+		{service.ErrThumbnailStorage, false, "cache_io"},
+		{context.Canceled, false, "request_canceled"},
+		{service.ErrThumbnailImageGeneration, true, "request_canceled"},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if tc.cancel {
+			cancel()
+		}
+		output.Reset()
+		err := fmt.Errorf("%w: remote URL /s/secret-link", tc.cause)
+		logThumbnailFailure(ctx, 286, "generation", err)
+		cancel()
+		if !strings.Contains(output.String(), "file_id=286 category="+tc.want) || strings.Contains(output.String(), "secret-link") {
+			t.Fatalf("unexpected thumbnail diagnostic %q", output.String())
+		}
 	}
 }

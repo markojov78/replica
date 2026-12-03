@@ -2215,6 +2215,7 @@ Example:
 
 Behavior:
 - Thumbnail response format is `image/jpeg` for generated thumbnail or `image/svg+xml` for generic thumbnail.
+- Files exceeding automatic generation limits receive a generic SVG thumbnail.
 - Thumbnail size must be one of the configured allowed thumbnail sizes.
 - If `size` is omitted, the configured default thumbnail size is used.
 
@@ -2233,7 +2234,7 @@ Errors:
 - `404` share or file not found / unavailable / inactive / expired on this storage node
 - `409` file not synchronized
 - `415` thumbnail generation unsupported for this file type
-- `503` coordinator unavailable for uncached token validation
+- `503` coordinator unavailable for uncached token validation or storage node temporarily lacks memory for thumbnail generation
 - `500` thumbnail generation or local cache error
 
 ### Anonymous access
@@ -2582,6 +2583,7 @@ Example:
 
 Behavior:
 - Thumbnail response format is `image/jpeg` for generated thumbnail or `image/svg+xml` for generic thumbnail.
+- Files exceeding automatic generation limits receive a generic SVG thumbnail.
 - Thumbnail size must be one of the configured allowed thumbnail sizes.
 - If `size` is omitted, the configured default thumbnail size is used.
 
@@ -2598,7 +2600,7 @@ Errors:
 - `404` share or file not found / unavailable / inactive / expired on this storage node
 - `409` file not synchronized
 - `415` thumbnail generation unsupported for this file type
-- `503` coordinator unavailable for uncached token validation
+- `503` coordinator unavailable for uncached token validation or storage node temporarily lacks memory for thumbnail generation
 - `500` thumbnail generation or local cache error
 
 ## Coordinator Node Control API

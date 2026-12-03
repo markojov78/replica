@@ -39,6 +39,7 @@ const (
 )
 
 var (
+	ErrThumbnailSourceRead       = errors.New("thumbnail source read failed")
 	ErrThumbnailSourceMissing    = errors.New("thumbnail source file missing")
 	ErrThumbnailStorage          = errors.New("thumbnail storage problem")
 	ErrThumbnailImageGeneration  = errors.New("thumbnail image generation failed")
@@ -83,12 +84,14 @@ type ThumbnailService struct {
 	validateErr  error
 	videoTimeout time.Duration
 
-	cache *fileCache
+	scheduler *thumbnailScheduler
+	cache     *fileCache
 }
 
 func NewThumbnailService(cfg config.Config) *ThumbnailService {
 	service := &ThumbnailService{
 		cfg:          cfg,
+		scheduler:    processThumbnails,
 		storageDir:   strings.TrimSpace(cfg.Sharing.ThumbnailStorage),
 		videoTimeout: defaultThumbnailVideoTimeout,
 	}
@@ -151,7 +154,14 @@ func (s *ThumbnailService) GetOrCreateThumbnail(ctx context.Context, req Thumbna
 	kind, label := thumbnailFileKind(req.RelativeURI, thumbnailSourceName(req.Source))
 	switch kind {
 	case thumbnailKindImage:
-		return s.getOrCreateJPG(ctx, req, s.generateImageThumbnail)
+		if lease, ok, err := s.cache.acquire(thumbnailFilename(req, ".svg")); ok || err != nil {
+			return thumbnailResult(lease, ThumbnailContentTypeSVG, err)
+		}
+		result, err := s.getOrCreateJPG(ctx, req, s.generateImageThumbnail)
+		if errors.Is(err, errThumbnailTooLarge) {
+			return s.getOrCreateGenericSVG(req, label)
+		}
+		return result, err
 	case thumbnailKindVideo:
 		if lease, ok, err := s.cache.acquire(thumbnailFilename(req, ".jpg")); ok || err != nil {
 			return thumbnailResult(lease, ThumbnailContentTypeJPEG, err)
@@ -239,7 +249,7 @@ func validateLocalThumbnailSource(source ThumbnailSource) error {
 }
 
 func (s *ThumbnailService) getOrCreateJPG(ctx context.Context, req ThumbnailRequest, generate func(context.Context, ThumbnailRequest, string) error) (ThumbnailResult, error) {
-	lease, err := s.cache.getOrCreate(thumbnailFilename(req, ".jpg"), func(path string) error {
+	lease, err := s.cache.getOrCreateContext(ctx, thumbnailFilename(req, ".jpg"), func(path string) error {
 		return generate(ctx, req, path)
 	})
 	return thumbnailResult(lease, ThumbnailContentTypeJPEG, err)
@@ -247,15 +257,17 @@ func (s *ThumbnailService) getOrCreateJPG(ctx context.Context, req ThumbnailRequ
 
 func (s *ThumbnailService) getOrCreateVideoThumbnail(ctx context.Context, req ThumbnailRequest, label string) (ThumbnailResult, error) {
 	generationFailed := false
-	lease, err := s.cache.getOrCreate(thumbnailFilename(req, ".jpg"), func(path string) error {
+	lease, err := s.cache.getOrCreateContext(ctx, thumbnailFilename(req, ".jpg"), func(path string) error {
 		err := s.generateVideoThumbnail(ctx, req, path)
 		if err != nil {
 			generationFailed = true
-			log.Printf("thumbnail video generation failed file_id=%d version=%d source=%s: %v", req.FileID, req.FileVersion, thumbnailSourceName(req.Source), err)
+			if ctx.Err() == nil && !errors.Is(err, ErrThumbnailMemoryPressure) {
+				log.Printf("thumbnail fallback file_id=%d version=%d category=video_generation", req.FileID, req.FileVersion)
+			}
 		}
 		return err
 	})
-	if generationFailed {
+	if generationFailed && ctx.Err() == nil && !errors.Is(err, ErrThumbnailMemoryPressure) {
 		return s.getOrCreateGenericSVG(req, label)
 	}
 	return thumbnailResult(lease, ThumbnailContentTypeJPEG, err)
@@ -275,7 +287,22 @@ func (s *ThumbnailService) getOrCreateUnknownSVG(size int) (ThumbnailResult, err
 	return thumbnailResult(lease, ThumbnailContentTypeSVG, err)
 }
 
-func (s *ThumbnailService) generateImageThumbnail(ctx context.Context, req ThumbnailRequest, finalPath string) error {
+// Some decoders turn input errors into format errors. Retain a transport error
+// so an interrupted remote read can still be distinguished from invalid media.
+type thumbnailInput struct {
+	io.Reader
+	readErr error
+}
+
+func (r *thumbnailInput) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.readErr = err
+	}
+	return n, err
+}
+
+func (s *ThumbnailService) generateImageThumbnail(ctx context.Context, req ThumbnailRequest, finalPath string) (err error) {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -285,36 +312,74 @@ func (s *ThumbnailService) generateImageThumbnail(ctx context.Context, req Thumb
 	if req.Source == nil {
 		return ErrThumbnailSourceMissing
 	}
+	finish, err := s.scheduler.start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	source, err := req.Source.Open(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return ErrThumbnailSourceMissing
 		}
-		return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, err)
+		return fmt.Errorf("%w: %w", ErrThumbnailSourceRead, err)
 	}
 	defer source.Close()
+	input := &thumbnailInput{Reader: source}
+	defer func() {
+		if err != nil && input.readErr != nil {
+			err = fmt.Errorf("%w: %w", ErrThumbnailSourceRead, input.readErr)
+		}
+	}()
 
-	data, err := io.ReadAll(source)
+	// Retain only a bounded prefix while probing. Replay it on the same
+	// stream so S3 and SFTP sources are opened only once.
+	var prefix bytes.Buffer
+	header := &io.LimitedReader{R: input, N: headerLimit}
+	cfg, format, err := image.DecodeConfig(io.TeeReader(header, &prefix))
 	if err != nil {
+		if header.N == 0 {
+			return errThumbnailTooLarge
+		}
 		return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, err)
 	}
-	_, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, err)
+	var encoded int64
+	if format == "gif" || format == "webp" {
+		encoded = req.Source.Size()
+		if encoded <= 0 {
+			encoded = 32 * thumbMiB
+		}
 	}
-
+	release, err := s.scheduler.reserve(ctx, imageReservation(cfg, req.Size, format, encoded))
+	if err != nil {
+		return err
+	}
+	defer release()
+	reader := io.MultiReader(bytes.NewReader(prefix.Bytes()), input)
 	var img image.Image
 	switch format {
-	case "gif":
+	case "gif", "webp":
+		data, readErr := io.ReadAll(io.LimitReader(reader, encoded+1))
+		if readErr != nil {
+			return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, readErr)
+		}
+		if int64(len(data)) > encoded {
+			return errThumbnailTooLarge
+		}
+		if format == "webp" {
+			img, err = webp.Decode(bytes.NewReader(data))
+			break
+		}
+		if err := checkGIFFrames(data, gifFrameBudget(int64(cfg.Width)*int64(cfg.Height))); err != nil {
+			return fmt.Errorf("%w: %w", ErrThumbnailImageGeneration, err)
+		}
 		animation, decodeErr := gif.DecodeAll(bytes.NewReader(data))
 		if decodeErr != nil {
 			return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, decodeErr)
 		}
 		img, err = compositeGIFFrame(animation)
-	case "webp":
-		img, err = webp.Decode(bytes.NewReader(data))
 	default:
-		img, err = imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))
+		img, err = imaging.Decode(reader, imaging.AutoOrientation(true))
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrThumbnailImageGeneration, err)
@@ -415,6 +480,16 @@ func (s *ThumbnailService) generateVideoThumbnail(ctx context.Context, req Thumb
 	if ffmpegPath == "" {
 		return errors.New("ffmpeg path is not configured")
 	}
+	finish, err := s.scheduler.start(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	release, err := s.scheduler.reserve(ctx, videoReservation)
+	if err != nil {
+		return err
+	}
+	defer release()
 	timeout := s.videoTimeout
 	if timeout <= 0 {
 		timeout = defaultThumbnailVideoTimeout
@@ -439,6 +514,9 @@ func (s *ThumbnailService) generateVideoThumbnail(ctx context.Context, req Thumb
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
+		"-filter_threads", "1",
+		"-threads", "1",
+		"-max_pixels", "16777216",
 		"-ss", "00:00:01",
 		"-i", req.Source.LocalPath(),
 		"-frames:v", "1",

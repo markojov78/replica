@@ -160,6 +160,23 @@ refreshed from the coordinator.
 ### Sharing service + sharing UI
 Sharing service is both a web app with UI with data presentation (previews for images, links for documents etc) and 
 interface for data upload / replace / delete if share permissions allow it.  
+Thumbnail generation is scheduled across the whole storage process. Cache hits bypass generation. On a
+cache miss, the node limits concurrent source reads using its available CPU count and reserves estimated
+memory before decoding an image or starting FFmpeg. JPEG and PNG originals stream through the decoder.
+Image estimates use the original dimensions and resizing workspace. GIF processing also bounds the
+memory used by animation frames. Local video jobs use a separate estimate within the same budget.
+
+The node reserves up to one third of detected memory for thumbnail work and leaves additional headroom
+when available memory falls. Linux uses host memory and finite cgroup v2 limits, including ancestor
+limits. Windows uses available physical memory. Other platforms use a conservative fixed budget.
+A file exceeding generation limits receives a generic SVG. Requests waiting on other generations may
+be canceled. Sustained low memory with no generation left to finish returns HTTP 503 so clients can retry.
+Scheduling requires no worker-count or memory settings.
+
+The share grid and list request thumbnails as rows approach the viewport, including after pagination
+or a view change. Replica logs thumbnail failures with the file ID and a category such as
+`request_canceled`, `source_read`, `image_decode`, `cache_io`, or `memory_pressure`.
+
 The share gallery image viewer displays the gallery thumbnail beneath the loading preview. The preview remains
 visible while downloading so progressive images can refine as data arrives; the thumbnail is removed when the
 preview finishes loading.

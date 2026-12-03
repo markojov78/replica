@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -36,7 +37,7 @@ type fileCacheEntry struct {
 }
 
 type fileCacheLock struct {
-	mu    sync.Mutex
+	busy  chan struct{}
 	users int
 }
 
@@ -133,13 +134,20 @@ func (c *fileCache) leaseLocked(e *fileCacheEntry) fileCacheLease {
 }
 
 func (c *fileCache) getOrCreate(name string, generate func(string) error) (fileCacheLease, error) {
+	return c.getOrCreateContext(context.Background(), name, generate)
+}
+
+func (c *fileCache) getOrCreateContext(ctx context.Context, name string, generate func(string) error) (fileCacheLease, error) {
 	if filepath.Base(name) != name || !c.owned(name) {
 		return fileCacheLease{}, fmt.Errorf("invalid cache filename %q", name)
 	}
 	if lease, ok, err := c.acquire(name); ok || err != nil {
 		return lease, err
 	}
-	unlock := c.lockName(name)
+	unlock, err := c.lockName(ctx, name)
+	if err != nil {
+		return fileCacheLease{}, err
+	}
 	defer unlock()
 	if lease, ok, err := c.acquire(name); ok || err != nil {
 		return lease, err
@@ -200,24 +208,32 @@ func (c *fileCache) getOrCreate(name string, generate func(string) error) (fileC
 	return lease, nil
 }
 
-func (c *fileCache) lockName(name string) func() {
+func (c *fileCache) lockName(ctx context.Context, name string) (func(), error) {
 	c.mu.Lock()
 	lock := c.locks[name]
 	if lock == nil {
-		lock = &fileCacheLock{}
+		lock = &fileCacheLock{busy: make(chan struct{}, 1)}
 		c.locks[name] = lock
 	}
 	lock.users++
 	c.mu.Unlock()
-	lock.mu.Lock()
-	return func() {
-		lock.mu.Unlock()
+	dropUser := func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		lock.users--
 		if lock.users == 0 {
 			delete(c.locks, name)
 		}
+	}
+	select {
+	case <-ctx.Done():
+		dropUser()
+		return nil, ctx.Err()
+	case lock.busy <- struct{}{}:
+		return func() {
+			<-lock.busy
+			dropUser()
+		}, nil
 	}
 }
 

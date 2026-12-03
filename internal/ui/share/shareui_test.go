@@ -46,7 +46,7 @@ func TestRegisterServesLoginAndStaticAssets(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `page_size`) ||
 		!strings.Contains(rec.Body.String(), `defaultThumbnailSize`) ||
 		!strings.Contains(rec.Body.String(), `htmx:afterSwap`) ||
-		!strings.Contains(rec.Body.String(), `loadPublicThumbnails`) ||
+		!strings.Contains(rec.Body.String(), `observeThumbnails`) ||
 		!strings.Contains(rec.Body.String(), `folder_tree_visible`) ||
 		!strings.Contains(rec.Body.String(), `data-actions-menu-button`) ||
 		!strings.Contains(rec.Body.String(), `uploadSelectedFiles`) ||
@@ -163,11 +163,11 @@ func TestShareFileTemplateRendersListAndGridModes(t *testing.T) {
 		`data-default-order="desc"`,
 		`data-share-default-theme="dark"`,
 		`localStorage.getItem("replica_share_theme")`,
-		`src="/share/static/share.js?v=20261119-1"`,
+		`src="/share/static/share.js?v=20261203-1"`,
 		`data-result-page="1"`,
 		`data-result-total="1"`,
 		`data-preview-status role="status" aria-live="polite"`,
-		`<noscript><img class="grid-thumb" src="/s/public-link/files/10/thumbnail?size=256" alt=""></noscript>`,
+		`<noscript><img loading="lazy" class="grid-thumb" src="/s/public-link/files/10/thumbnail?size=256" alt=""></noscript>`,
 		`<option value="25" selected>25</option>`,
 		`Delete`,
 	} {
